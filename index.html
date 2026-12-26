@@ -448,7 +448,41 @@ function renderDepts(){let el=document.getElementById('deptList');if(!el)return;
 function addGeneric(name){state.tx.push({_id:uid(),group:current.name,type:'IN',desc:name+': '+document.getElementById('genTitle').value,amt:+document.getElementById('genAmt').value||0,date:kenyaDate()});save();renderTx();alert(name+' Saved');}
 function renderGeneric(name){let el=document.getElementById('genList');if(!el)return;let l=state.tx.filter(x=>norm(x.group)===norm(current.name)&&x.desc.startsWith(name));el.innerHTML=l.map(x=>`<p class="small">${esc(x.desc)} - ${x.amt}</p>`).join('');}
 function renderReceipts(){let el=document.getElementById('receiptList');if(!el)return;let l=state.tx.filter(x=>norm(x.group)===norm(current.name)&&x.type==='OUT');if(currentRole==='MEMBER'&&!isOpen())l=l.filter(x=>txBelongsTo(x,window._currentMember));el.innerHTML=l.map(x=>`<p class="small">${esc(x.date)} - ${esc(x.desc)} - KES ${x.amt} - Receipt: ${esc(x.receipt||'MISSING')} ${x.receiptPhoto?' - <a href="'+x.receiptPhoto+'" target="_blank">View Photo</a>':' - NO PHOTO'}</p>`).join('')||'No expenses yet';}
-function calcDividends(){let total=+document.getElementById('dvTotal').value||0;if(!total){alert('Enter Total Profit');return}let members=state.members.filter(x=>norm(x.group)===norm(current.name));let totSav=members.reduce((a,m)=>a+state.savings.filter(s=>norm(s.group)===norm(current.name)&&s.name===m.name).reduce((a2,b)=>a2+b.amt,0),0);if(!totSav){alert('No savings yet - cannot share');return}state.dividends=[];members.forEach(m=>{let s=state.savings.filter(x=>norm(x.group)===norm(current.name)&&x.name===m.name).reduce((a,b)=>a+b.amt,0);let share=Math.round(total*s/totSav);state.dividends.push({_id:uid(),group:current.name,name:m.name,savings:s,share,date:kenyaDate()});});save();renderDividends();alert('Dividends Calculated Direct - Total '+total);}
+function calcDividends(){
+if(currentRole==='MEMBER'){alert('Only Treasurer / Admin');return}
+let g=norm(current.name);
+let members=state.members.filter(x=>norm(x.group)===g);
+if(!members.length){alert('No members yet');return}
+let earned=0;
+state.loans.filter(l=>norm(l.group)===g&&l.status==='APPROVED').forEach(l=>{
+let repaid=state.repayments.filter(r=>r.loanId===l._id).reduce((a,b)=>a+b.amt,0);
+if(repaid>0&&l.total>0)earned+=Math.round((l.interest||0)*Math.min(repaid/l.total,1));
+});
+let fines=state.fines.filter(x=>norm(x.group)===g).reduce((a,b)=>a+b.amt,0);
+let expenses=state.tx.filter(x=>norm(x.group)===g&&x.type==='OUT'&&(x.desc||'').includes('Expenditure')).reduce((a,b)=>a+b.amt,0);
+let already=state.dividends.filter(x=>norm(x.group)===g).reduce((a,b)=>a+b.share,0);
+let profit=earned+fines-expenses-already;
+let rows=members.map(m=>{
+let sav=state.savings.filter(x=>norm(x.group)===g&&x.name===m.name).reduce((a,b)=>a+b.amt,0);
+let shr=state.contributions.filter(x=>norm(x.group)===g&&x.name===m.name&&x.type==='Shares').reduce((a,b)=>a+b.amt,0);
+return{name:m.name,basis:sav+shr,savings:sav,shares:shr,share:0};
+});
+let totalBasis=rows.reduce((a,b)=>a+b.basis,0);
+if(!totalBasis){alert('No Savings or Shares yet - cannot share');return}
+if(profit<=0){alert('No profit left to share\n\nInterest earned (repaid only): KES '+earned+'\nFines: KES '+fines+'\nExpenditure: KES '+expenses+'\nDividends already paid: KES '+already+'\nProfit left: KES '+profit);return}
+rows.forEach(r=>r.share=r.basis?Math.round(profit*r.basis/totalBasis):0);
+let diff=profit-rows.reduce((a,b)=>a+b.share,0);
+let top=rows.slice().sort((a,b)=>b.basis-a.basis)[0];if(top)top.share+=diff;
+let preview=rows.map(r=>r.name+' - Savings '+r.savings+' + Shares '+r.shares+' = Dividend KES '+r.share).join('\n');
+if(!confirm('AUTOMATIC DIVIDENDS\n\nInterest earned: KES '+earned+'\nFines: KES '+fines+'\nExpenditure: KES '+expenses+'\nAlready paid: KES '+already+'\nPROFIT TO SHARE: KES '+profit+'\n\n'+preview+'\n\nShare now?'))return;
+rows.filter(r=>r.share>0).forEach(r=>{
+let txId=uid();
+state.dividends.push({_id:uid(),group:current.name,name:r.name,savings:r.savings,shares:r.shares,share:r.share,date:kenyaDate(),txId});
+state.tx.push({_id:txId,group:current.name,type:'OUT',forName:r.name,desc:'For: '+r.name+' - Dividend - Automatic Profit KES '+profit,amt:r.share,date:kenyaDate()});
+});
+save();renderDividends();renderTx();
+alert('Dividends Shared Automatically - KES '+profit);
+}
 function renderDividends(){let el=document.getElementById('dvList');if(!el)return;let l=state.dividends.filter(x=>norm(x.group)===norm(current.name));el.innerHTML='<b>Total Dividends Shared: KES '+l.reduce((a,b)=>a+b.share,0).toLocaleString()+'</b><br>'+l.map(x=>`<p class="small">${esc(x.name)} - Savings ${x.savings} - <b>Dividend KES ${x.share}</b> - ${esc(x.date)}</p>`).join('')||'No dividends yet - Enter profit above';}
 function renderOwner(){let q=(document.getElementById('ownerSearch')?.value||'').toLowerCase();let groups=state.groups.filter(g=>!q||g.name.toLowerCase().includes(q)||(g.admin||'').toLowerCase().includes(q)||(g.login||'').toLowerCase().includes(q));let el=document.getElementById('allGroups');if(el)el.innerHTML=groups.map(g=>{let days=Math.floor((Date.now()-g.created)/86400000)+1;return `<div style="border:1px solid #ddd;padding:10px;border-radius:10px;margin:6px 0"><b>${esc(g.name)}</b> - ${esc(g.type)} - Day ${days}/7 - ${g.paid?'PAID':'NOT PAID'} - Admin: ${esc(g.admin)}<br><span class="small">Members: ${state.members.filter(m=>norm(m.group)===norm(g.name)).length}</span></div>`}).join('')||'No groups';let allIn=state.tx.filter(x=>x.type==='IN').reduce((a,b)=>a+b.amt,0),allOut=state.tx.filter(x=>x.type==='OUT').reduce((a,b)=>a+b.amt,0);let oi=document.getElementById('oIn');if(oi)oi.innerText='KES '+allIn.toLocaleString();let oo=document.getElementById('oOut');if(oo)oo.innerText='KES '+allOut.toLocaleString();let ob=document.getElementById('oBal');if(ob)ob.innerText='KES '+(allIn-allOut).toLocaleString();let pp=document.getElementById('payPrice');if(pp)pp.innerText=localStorage.getItem('ownerPrice')||1500;}
 function saveOwnerSettings(){let pk=document.getElementById('oPaystack').value;let price=document.getElementById('oPrice').value;let em=document.getElementById('oEmail')?document.getElementById('oEmail').value:'';let wa=document.getElementById('oWhats')?document.getElementById('oWhats').value:'';if(pk)localStorage.setItem('ownerPaystack',pk);if(price)localStorage.setItem('ownerPrice',price);if(em)localStorage.setItem('ownerEmail',em);if(wa)localStorage.setItem('ownerWhats',wa);if(db){db.ref('loyalvault_v1/ownerPrice').set(+price);}applyOwnerContact();alert('Owner Settings Saved - Price: KES '+price+' Email: '+em+' WhatsApp: '+wa);}
